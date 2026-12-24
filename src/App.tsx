@@ -1,50 +1,497 @@
-import { FolderOpen, ShieldCheck, SlidersHorizontal } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { MetadataInspector } from './components/MetadataInspector'
+import type { SaveOptions } from './components/MetadataInspector'
+import { PixelShield, PixelSliders, PixelTrash } from './components/PixelIcons'
+import { readAllMetadata, writeFileMetadata } from './lib/exiftool'
+import type { EditableMetadata, RawMetadata } from './lib/exiftool'
+import { formatBytes } from './types/media'
+import type { MediaItem } from './types/media'
 
-function App() {
+const IMAGE_EXTENSIONS = new Set([
+  '.jpg',
+  '.jpeg',
+  '.png',
+  '.webp',
+  '.gif',
+  '.tif',
+  '.tiff',
+  '.avif',
+  '.heic',
+  '.heif',
+  '.bmp',
+  '.dng',
+  '.cr2',
+  '.nef',
+  '.arw',
+])
+
+const VIDEO_EXTENSIONS = new Set([
+  '.mp4',
+  '.mov',
+  '.mkv',
+  '.avi',
+  '.webm',
+  '.m4v',
+  '.3gp',
+])
+const GITHUB_URL = 'https://github.com/M-Rafif-Musyaffa/'
+
+function getExtension(filename: string): string {
+  const idx = filename.lastIndexOf('.')
+  return idx >= 0 ? filename.slice(idx).toLowerCase() : ''
+}
+
+function classifyFile(file: File): 'image' | 'video' | null {
+  const ext = getExtension(file.name)
+  if (IMAGE_EXTENSIONS.has(ext)) return 'image'
+  if (VIDEO_EXTENSIONS.has(ext)) return 'video'
+  if (file.type.startsWith('image/')) return 'image'
+  if (file.type.startsWith('video/')) return 'video'
+  return null
+}
+
+function makeItemId(file: File): string {
+  return `${file.name}-${file.size}-${file.lastModified}-${Math.random().toString(36).slice(2, 8)}`
+}
+
+export function App() {
+  const [items, setItems] = useState<MediaItem[]>([])
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [isDragging, setIsDragging] = useState(false)
+  const [uploadNotice, setUploadNotice] = useState<string | null>(null)
+
+  const [metaCache, setMetaCache] = useState<Record<string, RawMetadata>>({})
+  const [editedFiles, setEditedFiles] = useState<Record<string, File>>({})
+  const [editedMetaCache, setEditedMetaCache] = useState<Record<string, RawMetadata>>({})
+
+  const [loadingId, setLoadingId] = useState<string | null>(null)
+  const [savingId, setSavingId] = useState<string | null>(null)
+  const [metaErrors, setMetaErrors] = useState<Record<string, string>>({})
+  const [saveErrors, setSaveErrors] = useState<Record<string, string>>({})
+
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const itemsRef = useRef<MediaItem[]>([])
+
+  useEffect(() => {
+    itemsRef.current = items
+  }, [items])
+
+  // Bersihkan object URL saat aplikasi ditutup
+  useEffect(() => {
+    return () => {
+      for (const item of itemsRef.current) {
+        URL.revokeObjectURL(item.previewUrl)
+      }
+    }
+  }, [])
+
+  const selectedItem = items.find((i) => i.id === selectedId) ?? null
+
+  const loadMetadata = useCallback(async (item: MediaItem) => {
+    setLoadingId(item.id)
+    setMetaErrors((prev) => {
+      if (!prev[item.id]) return prev
+      const next = { ...prev }
+      delete next[item.id]
+      return next
+    })
+
+    try {
+      const data = await readAllMetadata(item.file)
+      setMetaCache((prev) => ({ ...prev, [item.id]: data }))
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      setMetaErrors((prev) => ({ ...prev, [item.id]: message }))
+    } finally {
+      setLoadingId((prev) => (prev === item.id ? null : prev))
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!selectedItem) return
+    if (metaCache[selectedItem.id] || metaErrors[selectedItem.id] || loadingId === selectedItem.id) {
+      return
+    }
+    void loadMetadata(selectedItem)
+  }, [selectedItem, metaCache, metaErrors, loadingId, loadMetadata])
+
+  const handleFiles = (fileList: FileList | File[]) => {
+    const incoming = Array.from(fileList)
+    if (incoming.length === 0) return
+
+    const validItems: MediaItem[] = []
+    const rejectedNames: string[] = []
+
+    for (const file of incoming) {
+      const kind = classifyFile(file)
+      if (!kind) {
+        rejectedNames.push(file.name)
+        continue
+      }
+
+      const ext = getExtension(file.name) || (kind === 'video' ? '.mp4' : '.jpg')
+      validItems.push({
+        id: makeItemId(file),
+        file,
+        name: file.name,
+        size: file.size,
+        ext,
+        kind,
+        previewUrl: URL.createObjectURL(file),
+      })
+    }
+
+    if (rejectedNames.length > 0) {
+      setUploadNotice(
+        `Format tidak didukung (dilewati): ${rejectedNames.join(', ')}`,
+      )
+    } else {
+      setUploadNotice(null)
+    }
+
+    if (validItems.length > 0) {
+      setItems((prev) => [...prev, ...validItems])
+      setSelectedId((prev) => prev ?? validItems[0].id)
+    }
+  }
+
+  const handleRemoveItem = (id: string) => {
+    setItems((prev) => {
+      const target = prev.find((item) => item.id === id)
+      if (target) {
+        URL.revokeObjectURL(target.previewUrl)
+      }
+      const next = prev.filter((item) => item.id !== id)
+      if (selectedId === id) {
+        setSelectedId(next[0]?.id ?? null)
+      }
+      return next
+    })
+
+    setMetaCache((prev) => {
+      const next = { ...prev }
+      delete next[id]
+      return next
+    })
+    setEditedFiles((prev) => {
+      const next = { ...prev }
+      delete next[id]
+      return next
+    })
+    setEditedMetaCache((prev) => {
+      const next = { ...prev }
+      delete next[id]
+      return next
+    })
+    setMetaErrors((prev) => {
+      const next = { ...prev }
+      delete next[id]
+      return next
+    })
+    setSaveErrors((prev) => {
+      const next = { ...prev }
+      delete next[id]
+      return next
+    })
+  }
+
+  const handleClearAll = () => {
+    for (const item of items) {
+      URL.revokeObjectURL(item.previewUrl)
+    }
+    setItems([])
+    setSelectedId(null)
+    setMetaCache({})
+    setEditedFiles({})
+    setEditedMetaCache({})
+    setMetaErrors({})
+    setSaveErrors({})
+    setUploadNotice(null)
+  }
+
+  const handleSave = async (
+    item: MediaItem,
+    fields: EditableMetadata,
+    options: SaveOptions,
+  ) => {
+    setSavingId(item.id)
+    setSaveErrors((prev) => {
+      if (!prev[item.id]) return prev
+      const next = { ...prev }
+      delete next[item.id]
+      return next
+    })
+
+    try {
+      const sourceFile = editedFiles[item.id] ?? item.file
+      const newFile = await writeFileMetadata(sourceFile, {
+        fields,
+        removeGps: options.removeGps,
+        removeC2pa: options.removeC2pa,
+        scrubAll: options.scrubAll,
+        socialClean: options.socialClean,
+        customArgs: options.customArgs,
+      })
+      const updatedMeta = await readAllMetadata(newFile)
+      setEditedFiles((prev) => ({ ...prev, [item.id]: newFile }))
+      setEditedMetaCache((prev) => ({ ...prev, [item.id]: updatedMeta }))
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      setSaveErrors((prev) => ({ ...prev, [item.id]: message }))
+    } finally {
+      setSavingId((prev) => (prev === item.id ? null : prev))
+    }
+  }
+
+  const handleReset = (item: MediaItem) => {
+    setEditedFiles((prev) => {
+      const next = { ...prev }
+      delete next[item.id]
+      return next
+    })
+    setEditedMetaCache((prev) => {
+      const next = { ...prev }
+      delete next[item.id]
+      return next
+    })
+    setSaveErrors((prev) => {
+      const next = { ...prev }
+      delete next[item.id]
+      return next
+    })
+  }
+
+  const handleDownload = (item: MediaItem) => {
+    const fileToDownload = editedFiles[item.id]
+    if (!fileToDownload) return
+    const url = URL.createObjectURL(fileToDownload)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `edited_${item.name}`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+
   return (
-    <div className="min-h-screen bg-surface-bg text-gray-100 flex flex-col">
-      <header className="h-12 px-4 border-b border-surface-border bg-surface-panel flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <SlidersHorizontal className="w-4 h-4 text-accent shrink-0" />
-          <h1 className="text-sm font-semibold tracking-tight">Meta Editor</h1>
-          <span className="text-[11px] px-1.5 py-0.5 rounded bg-accent/10 text-accent border border-accent/30">
-            EXIF · IPTC · XMP
-          </span>
+    <div
+      className="min-h-screen bg-[#090D16] text-[#F4F4F6] flex flex-col"
+      onDragOver={(e) => {
+        e.preventDefault()
+        setIsDragging(true)
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setIsDragging(false)
+      }}
+      onDrop={(e) => {
+        e.preventDefault()
+        setIsDragging(false)
+        handleFiles(e.dataTransfer.files)
+      }}
+    >
+      {/* Header Utama */}
+      <header className="border-b-4 border-[#F4F4F6] bg-[#121629] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <img
+            src="/favicon.svg"
+            alt="Logo Meta Editor"
+            className="w-8 h-8 border-2 border-[#F4B41A] bg-[#090D16] rounded-none"
+          />
+          <div className="flex flex-col">
+            <h1 className="text-xs sm:text-sm font-bold text-[#F4B41A] tracking-wide">
+              META EDITOR
+            </h1>
+            <span className="text-[9px] text-[#A7B1D1]">
+              JRPG EDITION · 100% LOKAL &amp; OFFLINE
+            </span>
+          </div>
         </div>
 
-        <div className="flex items-center gap-1.5 text-xs text-gray-400">
-          <ShieldCheck className="w-4 h-4 text-accent shrink-0" />
-          <span className="hidden sm:inline">Diproses 100% di perangkat</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="jrpg-btn bg-[#F4B41A] hover:bg-[#ffd15c] text-[#121629] font-bold text-[10px] px-3 py-2 cursor-pointer rounded-none"
+          >
+            + PILIH FILE
+          </button>
+          {items.length > 0 && (
+            <button
+              type="button"
+              onClick={handleClearAll}
+              className="jrpg-btn inline-flex items-center gap-1.5 bg-[#E63946] hover:bg-[#ff5360] text-[#F4F4F6] font-bold text-[10px] px-3 py-2 cursor-pointer rounded-none"
+            >
+              <PixelTrash className="w-3.5 h-3.5" />
+              <span>HAPUS</span>
+            </button>
+          )}
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            accept="image/*,video/*"
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files) handleFiles(e.target.files)
+              e.target.value = ''
+            }}
+          />
         </div>
       </header>
 
-      <main className="flex-1 grid grid-cols-1 md:grid-cols-[320px_1fr] gap-3 p-3">
-        <aside className="rounded-xl border border-surface-border bg-surface-panel p-4 flex flex-col gap-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-gray-400">
-              Daftar File
-            </h2>
-            <span className="text-xs text-gray-500">0 file</span>
+      {/* Peringatan Format Tidak Didukung */}
+      {uploadNotice && (
+        <div className="mx-4 mt-3 border-2 border-[#E63946] bg-[#E63946]/20 px-3 py-2 flex items-center justify-between gap-3 text-xs text-[#F4F4F6] shadow-[3px_3px_0px_0px_#090D16] rounded-none">
+          <span>! {uploadNotice}</span>
+          <button
+            type="button"
+            onClick={() => setUploadNotice(null)}
+            className="text-[10px] font-bold text-[#F4B41A] cursor-pointer"
+          >
+            TUTUP
+          </button>
+        </div>
+      )}
+
+      {/* Konten Utama */}
+      <main className="flex-1 p-4 grid grid-cols-1 md:grid-cols-[290px_1fr] gap-4 items-start">
+        {/* Sidebar Daftar File */}
+        <aside className="jrpg-box p-3 flex flex-col gap-3 md:max-h-[calc(100vh-110px)] md:overflow-y-auto rounded-none">
+          <div className="flex items-center justify-between border-b-2 border-[#F4F4F6]/30 pb-2">
+            <span className="text-[10px] font-bold text-[#F4B41A]">
+              DAFTAR FILE ({items.length})
+            </span>
+            <PixelSliders className="w-4 h-4 text-[#A7B1D1]" />
           </div>
 
-          <div className="flex-1 min-h-40 rounded-lg border border-dashed border-surface-border flex flex-col items-center justify-center text-center p-4 gap-2">
-            <FolderOpen className="w-6 h-6 text-accent/80" />
-            <p className="text-xs text-gray-300">Belum ada file dipilih</p>
-            <p className="text-[11px] text-gray-500">
-              Mendukung JPG, PNG, TIFF, MP4, dan MOV
-            </p>
-          </div>
+          {items.length === 0 ? (
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className={`border-2 border-dashed p-5 text-center flex flex-col items-center gap-2 cursor-pointer transition-colors rounded-none ${
+                isDragging
+                  ? 'border-[#F4B41A] bg-[#F4B41A]/15'
+                  : 'border-[#F4F4F6]/50 bg-[#121629] hover:border-[#F4B41A]'
+              }`}
+            >
+              <PixelShield className="w-6 h-6 text-[#3B82F6]" />
+              <span className="text-[9px] font-bold text-[#F4F4F6]">
+                DRAG &amp; DROP FILE
+              </span>
+              <span className="text-xs text-[#A7B1D1]">
+                Atau klik untuk memilih foto / video
+              </span>
+            </button>
+          ) : (
+            <ul className="flex flex-col gap-2">
+              {items.map((item) => {
+                const isActive = item.id === selectedId
+                const isEdited = Boolean(editedFiles[item.id])
+                return (
+                  <li
+                    key={item.id}
+                    className={`border-2 flex items-center gap-2 p-2 shadow-[2px_2px_0px_0px_#090D16] rounded-none ${
+                      isActive
+                        ? 'border-[#F4B41A] bg-[#1A2238]'
+                        : 'border-[#F4F4F6]/50 bg-[#121629] hover:border-[#F4F4F6]'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setSelectedId(item.id)}
+                      className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer"
+                    >
+                      <span className="text-[10px] text-[#F4B41A] w-3 shrink-0">
+                        {isActive ? '▶' : ''}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[10px] font-bold text-[#F4F4F6] truncate">
+                          {item.name}
+                        </p>
+                        <div className="flex items-center gap-2 text-[9px] text-[#A7B1D1] pt-0.5">
+                          <span>{item.ext.replace('.', '').toUpperCase()}</span>
+                          <span>·</span>
+                          <span>{formatBytes(item.size)}</span>
+                          {isEdited && (
+                            <span className="text-[#2E8B57] font-bold">OK</span>
+                          )}
+                        </div>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveItem(item.id)}
+                      aria-label={`Hapus ${item.name}`}
+                      className="p-1 text-[#E63946] hover:text-[#ff6b76] cursor-pointer shrink-0"
+                    >
+                      <PixelTrash className="w-3.5 h-3.5" />
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
         </aside>
 
-        <section className="rounded-xl border border-surface-border bg-surface-panel p-4 flex flex-col items-center justify-center text-center gap-2 min-h-60">
-          <SlidersHorizontal className="w-7 h-7 text-accent/80" />
-          <h2 className="text-sm font-semibold text-gray-100">Panel Editor</h2>
-          <p className="text-xs text-gray-400 max-w-sm">
-            Kerangka awal proyek berhasil dibuat. Di Tahap 3 kita akan membuktikan
-            baca dan tulis metadata dulu sebelum mengisi panel ini dengan fitur lengkap.
-          </p>
-        </section>
+        {/* Area Inspector */}
+        {selectedItem ? (
+          <MetadataInspector
+            item={selectedItem}
+            originalMeta={metaCache[selectedItem.id] ?? null}
+            editedMeta={editedMetaCache[selectedItem.id] ?? null}
+            editedFile={editedFiles[selectedItem.id] ?? null}
+            isLoading={loadingId === selectedItem.id}
+            isSaving={savingId === selectedItem.id}
+            error={metaErrors[selectedItem.id] ?? null}
+            saveError={saveErrors[selectedItem.id] ?? null}
+            onRetry={() => void loadMetadata(selectedItem)}
+            onSave={(fields, options) => void handleSave(selectedItem, fields, options)}
+            onReset={() => handleReset(selectedItem)}
+            onDownload={() => handleDownload(selectedItem)}
+          />
+        ) : (
+          <section className="jrpg-box p-8 flex flex-col items-center justify-center text-center gap-3 min-h-[320px] rounded-none">
+            <PixelShield className="w-8 h-8 text-[#F4B41A]" />
+            <h2 className="text-xs font-bold text-[#F4B41A]">
+              SIAP MEMERIKSA METADATA
+            </h2>
+            <p className="text-sm text-[#A7B1D1] max-w-md">
+              Masukkan foto atau video untuk membaca, menganalisis C2PA/GPS, mengedit metadata, dan membersihkan jejak digital secara lokal di browser.
+            </p>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="jrpg-btn bg-[#3B82F6] hover:bg-[#5b9bff] text-[#F4F4F6] font-bold text-[10px] px-4 py-2 cursor-pointer rounded-none mt-1"
+            >
+              + PILIH FOTO / VIDEO
+            </button>
+          </section>
+        )}
       </main>
+
+      {/* Footer Tanda Pengenal */}
+      <footer className="mt-2 border-t-2 border-[#F4F4F6]/30 bg-[#121629] px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-[9px] text-[#A7B1D1]">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-bold text-[#F4B41A]">META EDITOR v0.1.0</span>
+          <span>·</span>
+          <span>100% LOKAL &amp; OFFLINE</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            href={GITHUB_URL}
+            target="_blank"
+            rel="noreferrer"
+            className="jrpg-btn bg-[#3B82F6] hover:bg-[#5b9bff] text-[#F4F4F6] font-bold text-[9px] px-2.5 py-1 rounded-none"
+          >
+            GITHUB ↗
+          </a>
+          <span>BY</span>
+          <span className="font-bold text-[#F4F4F6] border-2 border-[#F4B41A] bg-[#090D16] px-2 py-0.5">
+            Rafif Musyaffa
+          </span>
+        </div>
+      </footer>
     </div>
   )
 }
