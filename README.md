@@ -1,32 +1,56 @@
-# React + TypeScript + Vite
+# META EDITOR — JRPG Edition
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+![React](https://img.shields.io/badge/React-18+-61DAFB?style=flat-square&logo=react&logoColor=121629)
+![TypeScript](https://img.shields.io/badge/TypeScript-Strict-3178C6?style=flat-square&logo=typescript&logoColor=white)
+![Vite](https://img.shields.io/badge/Vite-PWA-646CFF?style=flat-square&logo=vite&logoColor=white)
+![ExifTool WASM](https://img.shields.io/badge/ExifTool-WASM%20Local-F4B41A?style=flat-square&logoColor=121629)
+![Privacy](https://img.shields.io/badge/Privacy-100%25%20Client--Side-2E8B57?style=flat-square)
 
-Currently, two official plugins are available:
+**META EDITOR** adalah aplikasi web untuk membaca, menganalisis, mengedit, dan membersihkan metadata foto maupun video dengan antarmuka bergaya **Retro Pixel Art JRPG**. Seluruh pemrosesan dilakukan **100% lokal di browser** menggunakan ExifTool berbasis WebAssembly (`@6over3/zeroperl-ts`), sehingga file tidak pernah diunggah ke server mana pun.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+🔗 **Live Demo:** `https://LINK-VERCEL-KAMU.vercel.app`
 
-## React Compiler
+---
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Fitur Utama
 
-## Expanding the Oxlint configuration
+* **100% Lokal & Offline (PWA):** File diproses langsung di memori browser dan dapat dipasang (*installable*) sebagai aplikasi desktop/mobile lewat Service Worker.
+* **Multi-File Upload & Drag-and-Drop:** Mendukung berbagai format foto (`JPG`, `PNG`, `WEBP`, `TIFF`, `AVIF`, `HEIC`, `DNG`, `RAW`) dan video (`MP4`, `MOV`, `MKV`, `AVI`, `WEBM`, `M4V`, `3GP`).
+* **Analisis GPS & C2PA / JUMBF:** Mendeteksi tag koordinat lokasi (dengan tautan cepat *Cek Peta*), serta membaca riwayat asal-usul media (*Content Credentials* / C2PA).
+* **Status Bar JRPG Real-Time:**
+  * **HP Privasi (0–100):** Menilai tingkat keamanan file berdasarkan keberadaan GPS dan tag sensitif lainnya.
+  * **MP SEO (0–100):** Menilai kelengkapan judul, deskripsi, keyword, author, dan hak cipta.
+* **Edit & Proteksi File Asli:** Semua perubahan ditulis ke file **salinan** (file asli tidak tersentuh), lengkap dengan tombol **Reset ke Asli** dan tab **DIFF** untuk membandingkan sebelum/sesudah.
+* **Preset Privasi & Mode Mahir:**
+  * **Siap Upload Medsos:** Menghapus GPS, nomor seri kamera/lensa, nama pemilik, dan jejak software sambil menjaga resolusi & profil warna.
+  * **Scrub All (`-all=`):** Membersihkan seluruh metadata dalam satu klik dengan dialog konfirmasi.
+  * **Perintah ExifTool Kustom:** Input argumen CLI lanjutan (contoh: `-Orientation=1 "-Comment=Halo Dunia"`).
+* **Utilitas Microstock:**
+  * **Perapih Keyword 1-Klik:** Menghapus duplikat, mengubah ke huruf kecil (*lowercase*), mengurutkan A–Z, dan menyeragamkan pemisah koma.
+  * **Cek Microstock & Deteksi Data Sensitif:** Validasi otomatis dan ekspor laporan metadata ke format **`.TXT`** atau **`.JSON`**.
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
+---
 
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
-```
+## Teknologi yang Digunakan
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+* **Frontend:** React, TypeScript, Tailwind CSS
+* **Build Tool & PWA:** Vite, `vite-plugin-pwa` (Workbox)
+* **Metadata Engine:** `@6over3/zeroperl-ts` (ExifTool via WebAssembly)
+* **Desain UI:** Retro Pixel Art JRPG Theme (custom pixel borders, hard shadows, custom SVG icons)
+
+---
+
+## Menjalankan Secara Lokal
+
+Pastikan **Node.js** sudah terpasang di komputermu.
+
+```bash
+# 1. Clone repositori
+git clone [https://github.com/USERNAME_KAMU/meta-editor.git](https://github.com/USERNAME_KAMU/meta-editor.git)
+cd meta-editor
+
+# 2. Install dependensi
+npm install
+
+# 3. Jalankan server pengembangan
+npm run dev
