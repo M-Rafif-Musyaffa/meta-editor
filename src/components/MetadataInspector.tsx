@@ -283,6 +283,40 @@ export function MetadataInspector({
       customArgs,
     })
   }
+  
+  // Shortcut Keyboard: 1-6 pindah tab, Ctrl+S simpan salinan
+  useEffect(() => {
+    const tabOrder: InspectorTab[] = ['summary', 'c2pa', 'edit', 'diff', 'tools', 'all']
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault()
+        if (!isSaving && currentMeta) {
+          onSave(form, {
+            removeGps,
+            removeC2pa,
+            socialClean,
+            customArgs: parseCustomArgs(customArgsRaw),
+          })
+        }
+        return
+      }
+
+      const target = e.target as HTMLElement | null
+      const isTyping =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      if (isTyping) return
+
+      const digit = Number(e.key)
+      if (digit >= 1 && digit <= tabOrder.length) {
+        setActiveTab(tabOrder[digit - 1])
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [isSaving, currentMeta, form, removeGps, removeC2pa, socialClean, customArgsRaw, onSave])
 
   const tabClass = (tab: InspectorTab) =>
     `jrpg-btn inline-flex items-center gap-1.5 text-[9px] font-bold px-2.5 py-1.5 cursor-pointer rounded-none ${
