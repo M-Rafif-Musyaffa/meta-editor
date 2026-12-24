@@ -650,7 +650,7 @@ export function App() {
       {/* Footer Tanda Pengenal */}
       <footer className="mt-2 border-t-2 border-[#F4F4F6]/30 bg-[#121629] px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-[9px] text-[#A7B1D1]">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-bold text-[#F4B41A]">META EDITOR v0.1.0</span>
+          <span className="font-bold text-[#F4B41A]">META EDITOR v0.2.0</span>
           <span>·</span>
           <span>100% LOKAL &amp; OFFLINE</span>
         </div>
