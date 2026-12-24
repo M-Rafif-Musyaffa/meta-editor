@@ -8,7 +8,7 @@
 
 **META EDITOR** adalah aplikasi web untuk membaca, menganalisis, mengedit, dan membersihkan metadata foto maupun video dengan antarmuka bergaya **Retro Pixel Art JRPG**. Seluruh pemrosesan dilakukan **100% lokal di browser** menggunakan ExifTool berbasis WebAssembly (`@6over3/zeroperl-ts`), sehingga file tidak pernah diunggah ke server mana pun.
 
-🔗 **Live Demo:** `(https://meta-editor-bice.vercel.app/)`
+🔗 **Live Demo:** ![Meta Editor](https://meta-editor-bice.vercel.app/)
 
 ---
 
