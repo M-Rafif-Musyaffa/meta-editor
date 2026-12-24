@@ -95,13 +95,12 @@ export async function writeFileMetadata(
       'XMP-dc:Rights': req.fields.rights,
     }
 
-    if (req.socialClean) {
+   if (req.socialClean) {
       args.push(
         '-GPS:all=',
         '-SerialNumber=',
         '-InternalSerialNumber=',
         '-OwnerName=',
-        '-CameraOwnerName=',
         '-Software=',
         '-CreatorTool=',
       )
