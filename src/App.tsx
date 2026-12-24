@@ -116,6 +116,19 @@ export function App() {
     }
   }, [])
 
+  // Peringatan sebelum tidak sengaja refresh / tutup tab
+  useEffect(() => {
+    if (Object.keys(editedFiles).length === 0) return
+
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault()
+      e.returnValue = ''
+    }
+
+    window.addEventListener('beforeunload', handleBeforeUnload)
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload)
+  }, [editedFiles])
+
   // Navigasi Keyboard (Gamepad Style): ↑ / ↓ untuk pindah file
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
