@@ -13,16 +13,39 @@ import {
 import type { FindReplaceOptions, MetadataTemplate } from './lib/batch'
 import { extractEditableMetadata, readAllMetadata, writeFileMetadata } from './lib/exiftool'
 import type { EditableMetadata, RawMetadata } from './lib/exiftool'
+import { buildCsv, buildSmartFilename, parseCsv } from './lib/proTools'
 import { formatBytes } from './types/media'
 import type { MediaItem } from './types/media'
 
 const GITHUB_URL = 'https://github.com/M-Rafif-Musyaffa/'
 
 const IMAGE_EXTENSIONS = new Set([
-  '.jpg', '.jpeg', '.png', '.webp', '.gif', '.tif', '.tiff',
-  '.avif', '.heic', '.heif', '.bmp', '.dng', '.cr2', '.nef', '.arw',
+  '.jpg',
+  '.jpeg',
+  '.png',
+  '.webp',
+  '.gif',
+  '.tif',
+  '.tiff',
+  '.avif',
+  '.heic',
+  '.heif',
+  '.bmp',
+  '.dng',
+  '.cr2',
+  '.nef',
+  '.arw',
 ])
-const VIDEO_EXTENSIONS = new Set(['.mp4', '.mov', '.mkv', '.avi', '.webm', '.m4v', '.3gp'])
+
+const VIDEO_EXTENSIONS = new Set([
+  '.mp4',
+  '.mov',
+  '.mkv',
+  '.avi',
+  '.webm',
+  '.m4v',
+  '.3gp',
+])
 
 function getExtension(filename: string): string {
   const idx = filename.lastIndexOf('.')
@@ -66,6 +89,9 @@ export function App() {
   const [batchProgress, setBatchProgress] = useState<string | null>(null)
   const [batchError, setBatchError] = useState<string | null>(null)
 
+  // State Copy / Clone Metadata Antar File
+  const [clipboardMeta, setClipboardMeta] = useState<EditableMetadata | null>(null)
+
   // State Toast JRPG
   const [toast, setToast] = useState<{ message: string; tone: ToastTone } | null>(null)
   const toastTimerRef = useRef<number | null>(null)
@@ -77,6 +103,7 @@ export function App() {
   }, [])
 
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const csvInputRef = useRef<HTMLInputElement>(null)
   const itemsRef = useRef<MediaItem[]>([])
   itemsRef.current = items
 
@@ -288,6 +315,73 @@ export function App() {
     showToast(`Mengunduh edited_${item.name}`, 'ok')
   }
 
+  const handleDownloadSmart = (item: MediaItem, fields: EditableMetadata) => {
+    const fileToDownload = editedFiles[item.id] ?? item.file
+    const idx = Math.max(1, items.findIndex((i) => i.id === item.id) + 1)
+    const meta = editedMetaCache[item.id] ?? metaCache[item.id] ?? null
+    const smartName = buildSmartFilename(item.name, item.ext, fields, meta, idx)
+    triggerDownload(fileToDownload, smartName)
+    showToast(`Mengunduh ${smartName}`, 'ok')
+  }
+
+  // Handler Export & Import CSV (Microstock)
+  const handleExportCsv = async () => {
+    if (items.length === 0) return
+    try {
+      const rows = []
+      for (const item of items) {
+        const meta =
+          editedMetaCache[item.id] ??
+          metaCache[item.id] ??
+          (await readAllMetadata(editedFiles[item.id] ?? item.file))
+        const f = extractEditableMetadata(meta)
+        rows.push({ filename: item.name, ...f })
+      }
+      const blob = new Blob([buildCsv(rows)], { type: 'text/csv;charset=utf-8' })
+      triggerDownload(blob, 'meta-editor-microstock.csv')
+      showToast(`CSV diekspor (${rows.length} baris)`, 'ok')
+    } catch {
+      showToast('Gagal mengekspor file CSV', 'error')
+    }
+  }
+
+  const handleImportCsv = async (file: File) => {
+    try {
+      const text = await file.text()
+      const rows = parseCsv(text)
+      if (rows.length === 0) {
+        showToast('CSV kosong atau header tidak valid', 'error')
+        return
+      }
+      let updatedCount = 0
+      for (const row of rows) {
+        const target = items.find(
+          (i) => i.name.toLowerCase() === row.filename.toLowerCase(),
+        )
+        if (!target) continue
+        const sourceFile = editedFiles[target.id] ?? target.file
+        const newFile = await writeFileMetadata(sourceFile, {
+          fields: {
+            title: row.title,
+            description: row.description,
+            keywords: row.keywords,
+            creator: row.creator,
+            rights: row.rights,
+          },
+          removeGps: false,
+          removeC2pa: false,
+        })
+        const updatedMeta = await readAllMetadata(newFile)
+        setEditedFiles((prev) => ({ ...prev, [target.id]: newFile }))
+        setEditedMetaCache((prev) => ({ ...prev, [target.id]: updatedMeta }))
+        updatedCount += 1
+      }
+      showToast(`Impor CSV selesai: ${updatedCount} file diperbarui`, 'ok')
+    } catch {
+      showToast('Gagal mengimpor file CSV', 'error')
+    }
+  }
+
   // Handler Batch, Template, Cari & Ganti, ZIP
   const handleSaveTemplate = (name: string, fields: EditableMetadata) => {
     const next = [...templates, { id: `tpl-${Date.now()}`, name, fields: { ...fields } }]
@@ -316,7 +410,11 @@ export function App() {
           (await readAllMetadata(editedFiles[item.id] ?? item.file))
         const merged = extractEditableMetadata(currentMeta)
         const keys: Array<keyof EditableMetadata> = [
-          'title', 'description', 'keywords', 'creator', 'rights',
+          'title',
+          'description',
+          'keywords',
+          'creator',
+          'rights',
         ]
         for (const key of keys) {
           if (req.enabledFields[key]) merged[key] = req.fields[key]
@@ -442,6 +540,24 @@ export function App() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            disabled={items.length === 0}
+            onClick={() => void handleExportCsv()}
+            className="jrpg-btn bg-[#2E8B57] hover:bg-[#3aa96a] disabled:opacity-40 text-[#F4F4F6] font-bold text-[10px] px-3 py-2 cursor-pointer rounded-none"
+          >
+            CSV ↓
+          </button>
+
+          <button
+            type="button"
+            disabled={items.length === 0}
+            onClick={() => csvInputRef.current?.click()}
+            className="jrpg-btn bg-[#1F2A48] hover:bg-[#1A2238] disabled:opacity-40 text-[#F4B41A] border-[#F4B41A] font-bold text-[10px] px-3 py-2 cursor-pointer rounded-none"
+          >
+            CSV ↑
+          </button>
+
+          <button
+            type="button"
             onClick={() => {
               setBatchError(null)
               setBatchProgress(null)
@@ -471,6 +587,18 @@ export function App() {
               <span>HAPUS</span>
             </button>
           )}
+
+          <input
+            ref={csvInputRef}
+            type="file"
+            accept=".csv,text/csv"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0]
+              if (f) void handleImportCsv(f)
+              e.target.value = ''
+            }}
+          />
           <input
             ref={fileInputRef}
             type="file"
@@ -588,10 +716,16 @@ export function App() {
             isSaving={savingId === selectedItem.id}
             error={metaErrors[selectedItem.id] ?? null}
             saveError={saveErrors[selectedItem.id] ?? null}
+            clipboardMeta={clipboardMeta}
             onRetry={() => void loadMetadata(selectedItem)}
             onSave={(fields, options) => void handleSave(selectedItem, fields, options)}
             onReset={() => handleReset(selectedItem)}
             onDownload={() => handleDownload(selectedItem)}
+            onDownloadSmart={(fields) => handleDownloadSmart(selectedItem, fields)}
+            onCopyMeta={(fields) => {
+              setClipboardMeta({ ...fields })
+              showToast('Metadata disalin ke clipboard aplikasi', 'info')
+            }}
           />
         ) : (
           <section className="jrpg-box p-8 flex flex-col items-center justify-center text-center gap-3 min-h-[320px] rounded-none">
