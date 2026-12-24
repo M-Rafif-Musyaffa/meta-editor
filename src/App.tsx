@@ -1,40 +1,28 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { BatchPanel } from './components/BatchPanel'
+import type { BatchApplyRequest } from './components/BatchPanel'
 import { MetadataInspector } from './components/MetadataInspector'
 import type { SaveOptions } from './components/MetadataInspector'
-import { PixelShield, PixelSliders, PixelTrash } from './components/PixelIcons'
-import { readAllMetadata, writeFileMetadata } from './lib/exiftool'
+import { PixelLayers, PixelShield, PixelSliders, PixelTrash } from './components/PixelIcons'
+import {
+  applyFindReplace,
+  createZipBlob,
+  loadTemplates,
+  saveTemplates,
+} from './lib/batch'
+import type { FindReplaceOptions, MetadataTemplate } from './lib/batch'
+import { extractEditableMetadata, readAllMetadata, writeFileMetadata } from './lib/exiftool'
 import type { EditableMetadata, RawMetadata } from './lib/exiftool'
 import { formatBytes } from './types/media'
 import type { MediaItem } from './types/media'
 
-const IMAGE_EXTENSIONS = new Set([
-  '.jpg',
-  '.jpeg',
-  '.png',
-  '.webp',
-  '.gif',
-  '.tif',
-  '.tiff',
-  '.avif',
-  '.heic',
-  '.heif',
-  '.bmp',
-  '.dng',
-  '.cr2',
-  '.nef',
-  '.arw',
-])
-
-const VIDEO_EXTENSIONS = new Set([
-  '.mp4',
-  '.mov',
-  '.mkv',
-  '.avi',
-  '.webm',
-  '.m4v',
-  '.3gp',
-])
 const GITHUB_URL = 'https://github.com/M-Rafif-Musyaffa/'
+
+const IMAGE_EXTENSIONS = new Set([
+  '.jpg', '.jpeg', '.png', '.webp', '.gif', '.tif', '.tiff',
+  '.avif', '.heic', '.heif', '.bmp', '.dng', '.cr2', '.nef', '.arw',
+])
+const VIDEO_EXTENSIONS = new Set(['.mp4', '.mov', '.mkv', '.avi', '.webm', '.m4v', '.3gp'])
 
 function getExtension(filename: string): string {
   const idx = filename.lastIndexOf('.')
@@ -54,6 +42,8 @@ function makeItemId(file: File): string {
   return `${file.name}-${file.size}-${file.lastModified}-${Math.random().toString(36).slice(2, 8)}`
 }
 
+type ToastTone = 'ok' | 'info' | 'error'
+
 export function App() {
   const [items, setItems] = useState<MediaItem[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -69,21 +59,62 @@ export function App() {
   const [metaErrors, setMetaErrors] = useState<Record<string, string>>({})
   const [saveErrors, setSaveErrors] = useState<Record<string, string>>({})
 
+  // State Batch & ZIP
+  const [showBatch, setShowBatch] = useState(false)
+  const [templates, setTemplates] = useState<MetadataTemplate[]>(() => loadTemplates())
+  const [isBatchRunning, setIsBatchRunning] = useState(false)
+  const [batchProgress, setBatchProgress] = useState<string | null>(null)
+  const [batchError, setBatchError] = useState<string | null>(null)
+
+  // State Toast JRPG
+  const [toast, setToast] = useState<{ message: string; tone: ToastTone } | null>(null)
+  const toastTimerRef = useRef<number | null>(null)
+
+  const showToast = useCallback((message: string, tone: ToastTone = 'ok') => {
+    setToast({ message, tone })
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 3000)
+  }, [])
+
   const fileInputRef = useRef<HTMLInputElement>(null)
   const itemsRef = useRef<MediaItem[]>([])
+  itemsRef.current = items
 
-  useEffect(() => {
-    itemsRef.current = items
-  }, [items])
-
-  // Bersihkan object URL saat aplikasi ditutup
   useEffect(() => {
     return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
       for (const item of itemsRef.current) {
         URL.revokeObjectURL(item.previewUrl)
       }
     }
   }, [])
+
+  // Navigasi Keyboard (Gamepad Style): ↑ / ↓ untuk pindah file
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null
+      const isTyping =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      if (isTyping || showBatch || items.length === 0) return
+
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault()
+        const idx = items.findIndex((i) => i.id === selectedId)
+        if (e.key === 'ArrowDown') {
+          const nextIdx = idx < 0 ? 0 : (idx + 1) % items.length
+          setSelectedId(items[nextIdx].id)
+        } else {
+          const prevIdx = idx < 0 ? items.length - 1 : (idx - 1 + items.length) % items.length
+          setSelectedId(items[prevIdx].id)
+        }
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [items, selectedId, showBatch])
 
   const selectedItem = items.find((i) => i.id === selectedId) ?? null
 
@@ -95,7 +126,6 @@ export function App() {
       delete next[item.id]
       return next
     })
-
     try {
       const data = await readAllMetadata(item.file)
       setMetaCache((prev) => ({ ...prev, [item.id]: data }))
@@ -128,7 +158,6 @@ export function App() {
         rejectedNames.push(file.name)
         continue
       }
-
       const ext = getExtension(file.name) || (kind === 'video' ? '.mp4' : '.jpg')
       validItems.push({
         id: makeItemId(file),
@@ -142,9 +171,7 @@ export function App() {
     }
 
     if (rejectedNames.length > 0) {
-      setUploadNotice(
-        `Format tidak didukung (dilewati): ${rejectedNames.join(', ')}`,
-      )
+      setUploadNotice(`Format tidak didukung (dilewati): ${rejectedNames.join(', ')}`)
     } else {
       setUploadNotice(null)
     }
@@ -152,53 +179,43 @@ export function App() {
     if (validItems.length > 0) {
       setItems((prev) => [...prev, ...validItems])
       setSelectedId((prev) => prev ?? validItems[0].id)
+      showToast(`${validItems.length} file ditambahkan ke daftar`, 'info')
     }
+  }
+
+  const triggerDownload = (blob: Blob, filename: string) => {
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = filename
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 
   const handleRemoveItem = (id: string) => {
     setItems((prev) => {
       const target = prev.find((item) => item.id === id)
-      if (target) {
-        URL.revokeObjectURL(target.previewUrl)
-      }
+      if (target) URL.revokeObjectURL(target.previewUrl)
       const next = prev.filter((item) => item.id !== id)
-      if (selectedId === id) {
-        setSelectedId(next[0]?.id ?? null)
-      }
+      if (selectedId === id) setSelectedId(next[0]?.id ?? null)
       return next
     })
-
-    setMetaCache((prev) => {
-      const next = { ...prev }
+    const stripKey = <T,>(rec: Record<string, T>) => {
+      const next = { ...rec }
       delete next[id]
       return next
-    })
-    setEditedFiles((prev) => {
-      const next = { ...prev }
-      delete next[id]
-      return next
-    })
-    setEditedMetaCache((prev) => {
-      const next = { ...prev }
-      delete next[id]
-      return next
-    })
-    setMetaErrors((prev) => {
-      const next = { ...prev }
-      delete next[id]
-      return next
-    })
-    setSaveErrors((prev) => {
-      const next = { ...prev }
-      delete next[id]
-      return next
-    })
+    }
+    setMetaCache(stripKey)
+    setEditedFiles(stripKey)
+    setEditedMetaCache(stripKey)
+    setMetaErrors(stripKey)
+    setSaveErrors(stripKey)
   }
 
   const handleClearAll = () => {
-    for (const item of items) {
-      URL.revokeObjectURL(item.previewUrl)
-    }
+    for (const item of items) URL.revokeObjectURL(item.previewUrl)
     setItems([])
     setSelectedId(null)
     setMetaCache({})
@@ -207,6 +224,7 @@ export function App() {
     setMetaErrors({})
     setSaveErrors({})
     setUploadNotice(null)
+    showToast('Daftar file dikosongkan', 'info')
   }
 
   const handleSave = async (
@@ -221,7 +239,6 @@ export function App() {
       delete next[item.id]
       return next
     })
-
     try {
       const sourceFile = editedFiles[item.id] ?? item.file
       const newFile = await writeFileMetadata(sourceFile, {
@@ -235,44 +252,158 @@ export function App() {
       const updatedMeta = await readAllMetadata(newFile)
       setEditedFiles((prev) => ({ ...prev, [item.id]: newFile }))
       setEditedMetaCache((prev) => ({ ...prev, [item.id]: updatedMeta }))
+      showToast(
+        options.scrubAll
+          ? `Semua metadata dibersihkan: ${item.name}`
+          : options.socialClean
+            ? `Preset Siap Medsos diterapkan: ${item.name}`
+            : `Salinan tersimpan: ${item.name}`,
+        'ok',
+      )
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       setSaveErrors((prev) => ({ ...prev, [item.id]: message }))
+      showToast('Gagal menyimpan metadata', 'error')
     } finally {
       setSavingId((prev) => (prev === item.id ? null : prev))
     }
   }
 
   const handleReset = (item: MediaItem) => {
-    setEditedFiles((prev) => {
-      const next = { ...prev }
+    const stripKey = <T,>(rec: Record<string, T>) => {
+      const next = { ...rec }
       delete next[item.id]
       return next
-    })
-    setEditedMetaCache((prev) => {
-      const next = { ...prev }
-      delete next[item.id]
-      return next
-    })
-    setSaveErrors((prev) => {
-      const next = { ...prev }
-      delete next[item.id]
-      return next
-    })
+    }
+    setEditedFiles(stripKey)
+    setEditedMetaCache(stripKey)
+    setSaveErrors(stripKey)
+    showToast(`Dikembalikan ke asli: ${item.name}`, 'info')
   }
 
   const handleDownload = (item: MediaItem) => {
     const fileToDownload = editedFiles[item.id]
     if (!fileToDownload) return
-    const url = URL.createObjectURL(fileToDownload)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `edited_${item.name}`
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
+    triggerDownload(fileToDownload, `edited_${item.name}`)
+    showToast(`Mengunduh edited_${item.name}`, 'ok')
   }
+
+  // Handler Batch, Template, Cari & Ganti, ZIP
+  const handleSaveTemplate = (name: string, fields: EditableMetadata) => {
+    const next = [...templates, { id: `tpl-${Date.now()}`, name, fields: { ...fields } }]
+    setTemplates(next)
+    saveTemplates(next)
+    showToast(`Template "${name}" disimpan`, 'ok')
+  }
+
+  const handleDeleteTemplate = (id: string) => {
+    const next = templates.filter((t) => t.id !== id)
+    setTemplates(next)
+    saveTemplates(next)
+    showToast('Template dihapus', 'info')
+  }
+
+  const handleApplyBatch = async (req: BatchApplyRequest) => {
+    setIsBatchRunning(true)
+    setBatchError(null)
+    try {
+      for (let i = 0; i < items.length; i += 1) {
+        const item = items[i]
+        setBatchProgress(`Memproses ${i + 1}/${items.length}: ${item.name}...`)
+        const currentMeta =
+          editedMetaCache[item.id] ??
+          metaCache[item.id] ??
+          (await readAllMetadata(editedFiles[item.id] ?? item.file))
+        const merged = extractEditableMetadata(currentMeta)
+        const keys: Array<keyof EditableMetadata> = [
+          'title', 'description', 'keywords', 'creator', 'rights',
+        ]
+        for (const key of keys) {
+          if (req.enabledFields[key]) merged[key] = req.fields[key]
+        }
+        const sourceFile = editedFiles[item.id] ?? item.file
+        const newFile = await writeFileMetadata(sourceFile, {
+          fields: merged,
+          removeGps: req.removeGps,
+          removeC2pa: req.removeC2pa,
+        })
+        const updatedMeta = await readAllMetadata(newFile)
+        setMetaCache((prev) => (prev[item.id] ? prev : { ...prev, [item.id]: currentMeta }))
+        setEditedFiles((prev) => ({ ...prev, [item.id]: newFile }))
+        setEditedMetaCache((prev) => ({ ...prev, [item.id]: updatedMeta }))
+      }
+      setBatchProgress(`Selesai menerapkan ke ${items.length} file!`)
+      showToast(`Batch selesai (${items.length} file)`, 'ok')
+    } catch (err) {
+      setBatchError(err instanceof Error ? err.message : String(err))
+      showToast('Proses batch gagal', 'error')
+    } finally {
+      setIsBatchRunning(false)
+    }
+  }
+
+  const handleApplyFindReplace = async (options: FindReplaceOptions) => {
+    setIsBatchRunning(true)
+    setBatchError(null)
+    let modifiedCount = 0
+    try {
+      for (let i = 0; i < items.length; i += 1) {
+        const item = items[i]
+        setBatchProgress(`Memeriksa ${i + 1}/${items.length}: ${item.name}...`)
+        const currentMeta =
+          editedMetaCache[item.id] ??
+          metaCache[item.id] ??
+          (await readAllMetadata(editedFiles[item.id] ?? item.file))
+        const currentFields = extractEditableMetadata(currentMeta)
+        const { updated, changed } = applyFindReplace(currentFields, options)
+        if (!changed) continue
+        const sourceFile = editedFiles[item.id] ?? item.file
+        const newFile = await writeFileMetadata(sourceFile, {
+          fields: updated,
+          removeGps: false,
+          removeC2pa: false,
+        })
+        const updatedMeta = await readAllMetadata(newFile)
+        setMetaCache((prev) => (prev[item.id] ? prev : { ...prev, [item.id]: currentMeta }))
+        setEditedFiles((prev) => ({ ...prev, [item.id]: newFile }))
+        setEditedMetaCache((prev) => ({ ...prev, [item.id]: updatedMeta }))
+        modifiedCount += 1
+      }
+      setBatchProgress(`Selesai: ${modifiedCount} dari ${items.length} file berubah.`)
+      showToast(`${modifiedCount} file diperbarui`, 'ok')
+    } catch (err) {
+      setBatchError(err instanceof Error ? err.message : String(err))
+      showToast('Cari & ganti gagal', 'error')
+    } finally {
+      setIsBatchRunning(false)
+    }
+  }
+
+  const handleDownloadZip = async (onlyEdited: boolean) => {
+    setIsBatchRunning(true)
+    setBatchError(null)
+    try {
+      const targetFiles = items
+        .map((item) => editedFiles[item.id] ?? (onlyEdited ? null : item.file))
+        .filter((file): file is File => file !== null)
+      if (targetFiles.length === 0) {
+        setBatchError('Tidak ada file yang siap dikemas ke ZIP.')
+        return
+      }
+      setBatchProgress(`Mengemas ${targetFiles.length} file ke ZIP...`)
+      const zipBlob = await createZipBlob(targetFiles)
+      triggerDownload(zipBlob, 'meta-editor-hasil.zip')
+      setBatchProgress(`ZIP berisi ${targetFiles.length} file berhasil diunduh.`)
+      showToast(`ZIP diunduh (${targetFiles.length} file)`, 'ok')
+    } catch (err) {
+      setBatchError(err instanceof Error ? err.message : String(err))
+      showToast('Gagal membuat ZIP', 'error')
+    } finally {
+      setIsBatchRunning(false)
+    }
+  }
+
+  const editedCount = Object.keys(editedFiles).length
 
   return (
     <div
@@ -311,11 +442,25 @@ export function App() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            onClick={() => {
+              setBatchError(null)
+              setBatchProgress(null)
+              setShowBatch(true)
+            }}
+            className="jrpg-btn inline-flex items-center gap-1.5 bg-[#3B82F6] hover:bg-[#5b9bff] text-[#F4F4F6] font-bold text-[10px] px-3 py-2 cursor-pointer rounded-none"
+          >
+            <PixelLayers className="w-3.5 h-3.5" />
+            <span>MASSAL &amp; ZIP</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => fileInputRef.current?.click()}
             className="jrpg-btn bg-[#F4B41A] hover:bg-[#ffd15c] text-[#121629] font-bold text-[10px] px-3 py-2 cursor-pointer rounded-none"
           >
             + PILIH FILE
           </button>
+
           {items.length > 0 && (
             <button
               type="button"
@@ -356,7 +501,6 @@ export function App() {
 
       {/* Konten Utama */}
       <main className="flex-1 p-4 grid grid-cols-1 md:grid-cols-[290px_1fr] gap-4 items-start">
-        {/* Sidebar Daftar File */}
         <aside className="jrpg-box p-3 flex flex-col gap-3 md:max-h-[calc(100vh-110px)] md:overflow-y-auto rounded-none">
           <div className="flex items-center justify-between border-b-2 border-[#F4F4F6]/30 pb-2">
             <span className="text-[10px] font-bold text-[#F4B41A]">
@@ -403,7 +547,7 @@ export function App() {
                       className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer"
                     >
                       <span className="text-[10px] text-[#F4B41A] w-3 shrink-0">
-                        {isActive ? '▶' : ''}
+                        {isActive ? <span className="jrpg-cursor">▶</span> : ''}
                       </span>
                       <div className="min-w-0 flex-1">
                         <p className="text-[10px] font-bold text-[#F4F4F6] truncate">
@@ -434,7 +578,6 @@ export function App() {
           )}
         </aside>
 
-        {/* Area Inspector */}
         {selectedItem ? (
           <MetadataInspector
             item={selectedItem}
@@ -470,6 +613,40 @@ export function App() {
         )}
       </main>
 
+      {/* Modal Massal & ZIP */}
+      {showBatch && (
+        <BatchPanel
+          fileCount={items.length}
+          editedCount={editedCount}
+          templates={templates}
+          isRunning={isBatchRunning}
+          progressText={batchProgress}
+          batchError={batchError}
+          onClose={() => setShowBatch(false)}
+          onSaveTemplate={handleSaveTemplate}
+          onDeleteTemplate={handleDeleteTemplate}
+          onApplyBatch={(req) => void handleApplyBatch(req)}
+          onApplyFindReplace={(opts) => void handleApplyFindReplace(opts)}
+          onDownloadZip={(onlyEdited) => void handleDownloadZip(onlyEdited)}
+        />
+      )}
+
+      {/* Notifikasi Toast JRPG */}
+      {toast && (
+        <div
+          role="status"
+          className={`fixed bottom-4 right-4 z-50 border-2 px-3 py-2 text-[10px] font-bold shadow-[4px_4px_0px_0px_#090D16] rounded-none ${
+            toast.tone === 'ok'
+              ? 'border-[#F4B41A] bg-[#2E8B57] text-[#F4F4F6]'
+              : toast.tone === 'error'
+                ? 'border-[#F4F4F6] bg-[#E63946] text-[#F4F4F6]'
+                : 'border-[#F4B41A] bg-[#1F2A48] text-[#F4F4F6]'
+          }`}
+        >
+          ▶ {toast.message}
+        </div>
+      )}
+
       {/* Footer Tanda Pengenal */}
       <footer className="mt-2 border-t-2 border-[#F4F4F6]/30 bg-[#121629] px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-[9px] text-[#A7B1D1]">
         <div className="flex flex-wrap items-center gap-2">
@@ -478,6 +655,9 @@ export function App() {
           <span>100% LOKAL &amp; OFFLINE</span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <span className="hidden sm:inline text-[#A7B1D1]/70">
+            ↑↓ FILE · 1-6 TAB · CTRL+S SIMPAN
+          </span>
           <a
             href={GITHUB_URL}
             target="_blank"
