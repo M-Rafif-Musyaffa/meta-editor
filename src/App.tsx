@@ -17,7 +17,7 @@ import { buildCsv, buildSmartFilename, parseCsv } from './lib/proTools'
 import { formatBytes } from './types/media'
 import type { MediaItem } from './types/media'
 
-const GITHUB_URL = 'https://github.com/M-Rafif-Musyaffa/'
+const GITHUB_URL = 'https://github.com/M-Rafif-Musyaffa/meta-editor'
 
 const IMAGE_EXTENSIONS = new Set([
   '.jpg',
