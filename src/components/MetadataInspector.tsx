@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react'
 import {
   buildJsonReport,
   buildTextReport,
-  checkMicrostock,
   detectSensitiveData,
   parseCustomArgs,
 } from '../lib/advancedTools'
@@ -18,8 +17,11 @@ import {
   buildMetadataSummary,
   GROUP_DESCRIPTIONS,
 } from '../lib/metadataSummary'
+import { buildTimeShiftArgs, checkPlatformRules } from '../lib/proTools'
+import type { StockPlatform } from '../lib/proTools'
 import { formatBytes } from '../types/media'
 import type { MediaItem } from '../types/media'
+import { HistogramCanvas } from './HistogramCanvas'
 import { PixelShield, PixelSliders, PixelTrash } from './PixelIcons'
 
 type InspectorTab = 'summary' | 'c2pa' | 'edit' | 'diff' | 'tools' | 'all'
@@ -41,10 +43,13 @@ interface MetadataInspectorProps {
   isSaving: boolean
   error: string | null
   saveError: string | null
+  clipboardMeta: EditableMetadata | null
   onRetry: () => void
   onSave: (fields: EditableMetadata, options: SaveOptions) => void
   onReset: () => void
   onDownload: () => void
+  onDownloadSmart: (fields: EditableMetadata) => void
+  onCopyMeta: (fields: EditableMetadata) => void
 }
 
 const FIELD_LABELS: Array<{
@@ -120,10 +125,13 @@ export function MetadataInspector({
   isSaving,
   error,
   saveError,
+  clipboardMeta,
   onRetry,
   onSave,
   onReset,
   onDownload,
+  onDownloadSmart,
+  onCopyMeta,
 }: MetadataInspectorProps) {
   const [activeTab, setActiveTab] = useState<InspectorTab>('summary')
   const [filterQuery, setFilterQuery] = useState('')
@@ -131,6 +139,8 @@ export function MetadataInspector({
   const [removeC2pa, setRemoveC2pa] = useState(false)
   const [socialClean, setSocialClean] = useState(false)
   const [customArgsRaw, setCustomArgsRaw] = useState('')
+  const [platform, setPlatform] = useState<StockPlatform>('adobe')
+  const [timeShiftHours, setTimeShiftHours] = useState<string>('0')
 
   const currentMeta = editedMeta ?? originalMeta
 
@@ -150,6 +160,7 @@ export function MetadataInspector({
     setRemoveC2pa(false)
     setSocialClean(false)
     setCustomArgsRaw('')
+    setTimeShiftHours('0')
   }, [item.id, initialForm])
 
   const originalForm = useMemo<EditableMetadata>(
@@ -173,8 +184,8 @@ export function MetadataInspector({
     [currentMeta],
   )
   const microstockChecks = useMemo(
-    () => checkMicrostock(form),
-    [form],
+    () => checkPlatformRules(form, platform),
+    [form, platform],
   )
 
   const gpsTags = useMemo(() => (currentMeta ? getGpsTags(currentMeta) : []), [currentMeta])
@@ -283,7 +294,7 @@ export function MetadataInspector({
       customArgs,
     })
   }
-  
+
   // Shortcut Keyboard: 1-6 pindah tab, Ctrl+S simpan salinan
   useEffect(() => {
     const tabOrder: InspectorTab[] = ['summary', 'c2pa', 'edit', 'diff', 'tools', 'all']
@@ -463,6 +474,13 @@ export function MetadataInspector({
                 className="jrpg-btn inline-flex items-center gap-2 bg-[#2E8B57] hover:bg-[#3aa96a] text-[#F4F4F6] font-bold text-[10px] px-3 py-2 cursor-pointer rounded-none"
               >
                 <span>▼ UNDUH SALINAN</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onDownloadSmart(form)}
+                className="jrpg-btn inline-flex items-center gap-2 bg-[#3B82F6] hover:bg-[#5b9bff] text-[#F4F4F6] font-bold text-[10px] px-3 py-2 cursor-pointer rounded-none"
+              >
+                <span>▼ SMART RENAME</span>
               </button>
               <button
                 type="button"
@@ -670,6 +688,25 @@ export function MetadataInspector({
           }}
           className="flex flex-col gap-3 pb-2"
         >
+          {/* Salin / Tempel Metadata Antar File */}
+          <div className="flex flex-wrap items-center gap-2 border-2 border-[#F4F4F6]/40 bg-[#121629] p-2.5 rounded-none">
+            <button
+              type="button"
+              onClick={() => onCopyMeta(form)}
+              className="jrpg-btn bg-[#3B82F6] hover:bg-[#5b9bff] text-[#F4F4F6] text-[9px] font-bold px-2.5 py-1.5 cursor-pointer rounded-none"
+            >
+              SALIN METADATA FILE INI
+            </button>
+            <button
+              type="button"
+              disabled={!clipboardMeta}
+              onClick={() => clipboardMeta && setForm({ ...clipboardMeta })}
+              className="jrpg-btn bg-[#2E8B57] hover:bg-[#3aa96a] disabled:opacity-40 text-[#F4F4F6] text-[9px] font-bold px-2.5 py-1.5 cursor-pointer rounded-none"
+            >
+              TEMPEL DARI REFERENSI
+            </button>
+          </div>
+
           {FIELD_LABELS.map(({ key, label, placeholder, multiline }) => (
             <div key={key} className="flex flex-col gap-1">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -781,6 +818,35 @@ export function MetadataInspector({
             </span>
           </div>
 
+          {/* Time Shift */}
+          <div className="border-2 border-[#F4F4F6]/60 bg-[#121629] p-3 flex flex-wrap items-center gap-2 shadow-[3px_3px_0px_0px_#090D16] rounded-none">
+            <label className="text-[9px] font-bold text-[#F4B41A]">
+              TIME SHIFT (JAM):
+            </label>
+            <input
+              type="number"
+              step="0.5"
+              value={timeShiftHours}
+              onChange={(e) => setTimeShiftHours(e.target.value)}
+              className="w-24 rounded-none border-2 border-[#F4F4F6] bg-[#1F2A48] px-2 py-1 text-sm text-[#F4F4F6] focus:outline-none focus:border-[#F4B41A]"
+            />
+            <button
+              type="button"
+              disabled={isSaving || Number(timeShiftHours) === 0}
+              onClick={() => {
+                const shiftArgs = buildTimeShiftArgs(Number(timeShiftHours))
+                const customArgs = [...parseCustomArgs(customArgsRaw), ...shiftArgs]
+                onSave(form, { removeGps, removeC2pa, socialClean, customArgs })
+              }}
+              className="jrpg-btn bg-[#F4B41A] hover:bg-[#ffd15c] disabled:opacity-40 text-[#121629] text-[9px] font-bold px-3 py-1.5 cursor-pointer rounded-none"
+            >
+              TERAPKAN GESER WAKTU
+            </button>
+            <span className="text-xs text-[#A7B1D1]">
+              Contoh: <code>1</code> (+1 jam) atau <code>-2</code> (-2 jam).
+            </span>
+          </div>
+
           {saveError && (
             <div className="border-2 border-[#E63946] bg-[#E63946]/20 p-3 text-sm text-[#F4F4F6] rounded-none">
               ERROR: {saveError}
@@ -870,11 +936,27 @@ export function MetadataInspector({
         </div>
       )}
 
-      {/* TAB 5: ANALISIS MICROSTOCK, DATA SENSITIF & EKSPOR */}
+      {/* TAB 5: ANALISIS MICROSTOCK, HISTOGRAM, DATA SENSITIF & EKSPOR */}
       {currentMeta && !isLoading && !error && activeTab === 'tools' && (
         <div className="flex flex-col gap-3 pb-2">
           <div className="border-2 border-[#F4F4F6] bg-[#121629] p-3 flex flex-col gap-2 shadow-[3px_3px_0px_0px_#090D16] rounded-none">
             <h3 className="text-[10px] font-bold text-[#F4B41A]">CEK MICROSTOCK</h3>
+            <div className="flex flex-wrap items-center gap-2 pb-1">
+              {(['adobe', 'shutterstock', 'general'] as StockPlatform[]).map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => setPlatform(p)}
+                  className={`jrpg-btn text-[9px] font-bold px-2.5 py-1 cursor-pointer rounded-none ${
+                    platform === p
+                      ? 'bg-[#F4B41A] text-[#121629]'
+                      : 'bg-[#1F2A48] text-[#F4F4F6] border-[#F4F4F6]'
+                  }`}
+                >
+                  {p === 'adobe' ? 'ADOBE STOCK' : p === 'shutterstock' ? 'SHUTTERSTOCK' : 'UMUM'}
+                </button>
+              ))}
+            </div>
             <ul className="flex flex-col gap-1.5">
               {microstockChecks.map((chk, idx) => (
                 <li
@@ -893,6 +975,8 @@ export function MetadataInspector({
               ))}
             </ul>
           </div>
+
+          <HistogramCanvas imageUrl={item.previewUrl} isVideo={item.kind === 'video'} />
 
           <div className="border-2 border-[#F4F4F6] bg-[#121629] p-3 flex flex-col gap-2 shadow-[3px_3px_0px_0px_#090D16] rounded-none">
             <h3 className="text-[10px] font-bold text-[#E63946]">
