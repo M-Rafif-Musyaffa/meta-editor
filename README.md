@@ -8,7 +8,7 @@
 
 **META EDITOR** adalah aplikasi web untuk membaca, menganalisis, mengedit, dan membersihkan metadata foto maupun video dengan antarmuka bergaya **Retro Pixel Art JRPG**. Seluruh pemrosesan dilakukan **100% lokal di browser** menggunakan ExifTool berbasis WebAssembly (`@6over3/zeroperl-ts`), sehingga file tidak pernah diunggah ke server mana pun.
 
-🔗 **Live Demo:** `https://LINK-VERCEL-KAMU.vercel.app`
+🔗 **Live Demo:** `https://meta-editor-bice.vercel.app/`
 
 ---
 
@@ -46,7 +46,7 @@ Pastikan **Node.js** sudah terpasang di komputermu.
 
 ```bash
 # 1. Clone repositori
-git clone [https://github.com/USERNAME_KAMU/meta-editor.git](https://github.com/USERNAME_KAMU/meta-editor.git)
+git clone [https://github.com/M-Rafif-Musyaffa/meta-editor.git](https://github.com/M-Rafif-Musyaffa/meta-editor.git)
 cd meta-editor
 
 # 2. Install dependensi
